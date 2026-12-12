@@ -1,0 +1,113 @@
+module tests
+
+// What the tests share: a tree of files to serve, made in a temporary directory that is removed after
+// each test, requests, and a line showing a response's status and the headers a file server sets.
+import avin.fs
+import avin.net.http.{Response, ServerRequest}
+import avin.time.{epochSeconds, Instant}
+
+// The value of `r`, trapping with its error's message where it failed.
+ok[T, E: Error](r: Result[T, E]) -> T = r match
+  Ok(v) -> v
+  Err(e) -> fail(e.message)
+
+// The status of a response and the headers a file server sets, as one line.
+shown(r: Response) -> string
+  val out = Buffer[string]()
+  out.addOne(r.status.toString())
+  for name in [
+    "Content-Type",
+    "ETag",
+    "Last-Modified",
+    "Accept-Ranges",
+    "Content-Range",
+    "Cache-Control",
+    "Location",
+    "Allow"
+  ]
+    if r.header(name) is Some(v) then out.addOne(s"$name=$v")
+  if r.streamed is Some(s) then out.addOne(s"length=${s.length.getOrElse(-1)}")
+  out.mkString(" ")
+
+// A request of `method` for `target` with `headers`.
+asked(
+    method: string,
+    target: string,
+    headers: Vector[(string, string)] = Vector.empty[(string, string)]()
+) -> ServerRequest =
+  ServerRequest(method, target, headers)
+
+// The fixed modification time every file is given, so entity tags and dates are the same each run.
+val When: Instant = epochSeconds(1700000000)
+
+// The `Last-Modified` of every file of the tree.
+val Dated = "Last-Modified=Tue, 14 Nov 2023 22:13:20 GMT"
+
+// What a file of `size` bytes, whose size is `hex` in hexadecimal, of the type `type`, answers to a
+// plain `GET`.
+whole(contentType: string, hex: string, size: int) -> string =
+  s"200 Content-Type=$contentType ETag=W/\"$hex-60a24181e4000\" $Dated Accept-Ranges=bytes length=$size"
+
+val Text = "text/plain; charset=utf-8"
+
+val Page = "text/html; charset=utf-8"
+
+// What `hello.txt`, 13 bytes, answers to a plain `GET`.
+val Hello = whole(Text, "d", 13)
+
+// What the root's `index.html`, 12 bytes, answers.
+val Home = whole(Page, "c", 12)
+
+// What `sub/index.html`, 11 bytes, answers.
+val SubHome = whole(Page, "b", 11)
+
+// What `hello.txt` answers where it has not changed.
+val HelloUnchanged = s"304 ETag=W/\"d-60a24181e4000\" $Dated"
+
+// An error status rendered by the plain error page.
+plain(status: int) -> string = s"$status Content-Type=$Text"
+
+// Writes `text` to `file` and gives it the fixed modification time.
+written(file: string, text: string)
+  ok(fs.writeText(file, text))
+  ok(fs.setModified(file, When))
+
+// A tree to serve under `top/site`, with a file and a directory outside it that links lead to.
+built(top: string) -> string
+  val site = fs.join(top, "site")
+  val outside = fs.join(top, "outside")
+  ok(fs.createDirAll(fs.join(site, "sub")))
+  ok(fs.createDirAll(fs.join(site, "bare")))
+  ok(fs.createDirAll(fs.join(site, "escape")))
+  ok(fs.createDirAll(fs.join(site, ".well-known")))
+  ok(fs.createDirAll(outside))
+  written(fs.join(site, "hello.txt"), "hello, world\n")
+  written(fs.join(site, "index.html"), "<p>home</p>\n")
+  written(fs.join([site, "sub", "index.html"]), "<p>sub</p>\n")
+  written(fs.join([site, "sub", ".hidden"]), "hidden\n")
+  written(fs.join([site, "bare", "a&b <c>.txt"]), "x")
+  written(fs.join([site, "bare", ".dot"]), "x")
+  ok(fs.createDirAll(fs.join([site, "bare", "inner"])))
+  written(fs.join(site, ".secret"), "secret\n")
+  written(fs.join([site, ".well-known", "token"]), "token\n")
+  written(fs.join(site, "empty.txt"), "")
+  written(fs.join(site, "app.JS"), "let x = 1\n")
+  written(fs.join(site, "noext"), "plain\n")
+  written(fs.join(site, "café.txt"), "é\n")
+  written(fs.join(outside, "private.txt"), "private\n")
+  written(fs.join(outside, "index.html"), "<p>outside</p>\n")
+  ok(fs.symlink(fs.join(site, "hello.txt"), fs.join(site, "inside-link")))
+  ok(fs.symlink("hello.txt", fs.join(site, "relative-link")))
+  ok(fs.symlink(fs.join(outside, "private.txt"), fs.join(site, "outside-link")))
+  ok(fs.symlink("../outside", fs.join(site, "outside-dir")))
+  ok(fs.symlink(fs.join(outside, "index.html"), fs.join([site, "escape", "index.html"])))
+  site
+
+// Runs `body` with the directory of a tree made by `built` in a temporary directory, removed after.
+withSite(body: (string) -> unit)
+  val top = ok(fs.tempDir("turbine-static"))
+  defer ok(top.close())
+  body(built(top.path))
+
+// `got` against `want`, `label` leading both so a difference names its case.
+check(label: string, got: string, want: string) = assertEq(s"$label: $got", s"$label: $want")

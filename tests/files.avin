@@ -1,0 +1,298 @@
+module tests
+
+// The file server answering requests with no route, the whole path naming the file: each status it
+// answers (`200`, `206`, `301`, `304`, `400`, `403`, `404`, `405`, `412`, `416`), its headers, a
+// directory's index and listing, every path traversal it refuses (plain, escaped, `/` and `\` and NUL
+// in a segment, an absolute URL, a link leading out of the root, through an index too), dot files, a
+// file that may not be read, the order of conditional requests, byte ranges at their edges and
+// malformed, `If-Range` by entity tag and by date, `HEAD`, `Cache-Control` and an error page.
+import avin.fs
+import avin.net.http.Response
+import avin.time.epochSeconds
+import dev.turbineserver.static.FileServer
+
+// The entity tag `files` gives the file at `target`.
+tagOf(files: FileServer, target: string) -> string = files.handle(asked("GET", target)).header("ETag").getOrElse("none")
+
+@test("files and directories answer with their statuses and headers, and other methods `405`")
+statuses()
+  withSite(site ->
+    val files = FileServer(site)
+    for (method, target, want) in [
+      ("GET", "/hello.txt", Hello),
+      ("HEAD", "/hello.txt", Hello),
+      ("GET", "/", Home),
+      ("GET", "/sub", "301 Location=/sub/"),
+      ("GET", "/sub?x=1&y=2", "301 Location=/sub/?x=1&y=2"),
+      ("GET", "/sub/", SubHome),
+      ("GET", "/bare/", plain(404)),
+      ("GET", "/bare", "301 Location=/bare/"),
+      ("GET", "/hello.txt/", plain(404)),
+      ("GET", "/missing", plain(404)),
+      ("GET", "/missing/deeper", plain(404)),
+      ("GET", "/hello.txt/deeper", plain(404)),
+      ("GET", "/app.JS", whole("text/javascript; charset=utf-8", "a", 10)),
+      ("GET", "/noext", whole("application/octet-stream", "6", 6)),
+      ("GET", "/empty.txt", whole(Text, "0", 0)),
+      ("GET", "//hello.txt", Hello),
+      ("GET", "/sub//index.html", SubHome),
+      ("GET", "/caf%C3%A9", plain(404)),
+      ("GET", "/caf%C3%A9.txt", whole(Text, "3", 3)),
+      ("GET", "//sub", "301 Location=/sub/"),
+      ("GET", "///sub?q", "301 Location=/sub/?q"),
+      ("GET", "http://h/sub?q", "301 Location=http://h/sub/?q"),
+      ("POST", "/hello.txt", s"${plain(405)} Allow=GET, HEAD"),
+      ("PUT", "/missing", s"${plain(405)} Allow=GET, HEAD"),
+      ("DELETE", "/", s"${plain(405)} Allow=GET, HEAD")
+    ]
+      check(s"$method $target", shown(files.handle(asked(method, target))), want)
+  )
+
+@test("an index other than the default, none, or one missing; a missing root and a root that is a file")
+indexes()
+  withSite(site ->
+    check("no index", shown(FileServer(site, index = None).handle(asked("GET", "/"))), plain(404))
+    check("other index", shown(FileServer(site, index = Some("hello.txt")).handle(asked("GET", "/"))), Hello)
+    check("index missing", shown(FileServer(site, index = Some("none.html")).handle(asked("GET", "/sub/"))), plain(404))
+    check("no root", shown(FileServer(fs.join(site, "nowhere")).handle(asked("GET", "/hello.txt"))), plain(404))
+    check("root a file", shown(FileServer(fs.join(site, "hello.txt")).handle(asked("GET", "/"))), plain(404))
+  )
+
+@test("a listing links each entry, escaped, leaves dot files out unless asked, and yields to an index")
+listings()
+  withSite(site ->
+    val listed = FileServer(site, listing = true)
+    val page = listed.handle(asked("GET", "/bare/"))
+    check("listing", shown(page), s"200 Content-Type=$Page")
+    assertEq(
+      page.text,
+      "<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>/bare/</title></head>\n<body>\n<h1>/bare/</h1>\n<ul>\n<li><a href=\"a%26b%20%3Cc%3E.txt\">a&amp;b &lt;c&gt;.txt</a></li>\n<li><a href=\"inner/\">inner/</a></li>\n</ul>\n</body>\n</html>\n"
+    )
+    check("listing with an index", shown(listed.handle(asked("GET", "/sub/"))), SubHome)
+    val all = FileServer(site, listing = true, dotfiles = true).handle(asked("GET", "/bare/"))
+    assertEq(all.text.contains(".dot"), true)
+  )
+
+@test("`Cache-Control` is sent with a file and its `304`, not with an error, and an error page renders errors")
+cacheAndErrors()
+  withSite(site ->
+    val cached = FileServer(site, cacheControl = Some("public, max-age=60"))
+    val tag = tagOf(cached, "/hello.txt")
+    check(
+      "cache 200",
+      shown(cached.handle(asked("GET", "/hello.txt"))),
+      s"200 Content-Type=$Text ETag=W/\"d-60a24181e4000\" $Dated Accept-Ranges=bytes Cache-Control=public, max-age=60 length=13"
+    )
+    check(
+      "cache 304",
+      shown(cached.handle(asked("GET", "/hello.txt", [("If-None-Match", tag)]))),
+      s"$HelloUnchanged Cache-Control=public, max-age=60"
+    )
+    check("cache 404", shown(cached.handle(asked("GET", "/missing"))), plain(404))
+    val json = FileServer(site, errors = s -> Response.json(s, s"{\"status\": $s}"))
+    val missing = json.handle(asked("GET", "/missing"))
+    check("error page", s"${shown(missing)} ${missing.text}", "404 Content-Type=application/json {\"status\": 404}")
+    val denied = json.handle(asked("POST", "/hello.txt"))
+    check(
+      "error page 405",
+      s"${shown(denied)} ${denied.text}",
+      "405 Content-Type=application/json Allow=GET, HEAD {\"status\": 405}"
+    )
+  )
+
+@test("every way out of the root is refused, and names beginning with `.` are not served")
+traversal()
+  withSite(site ->
+    val files = FileServer(site)
+    for (target, want) in [
+      ("/..", 400),
+      ("/../outside/private.txt", 400),
+      ("/sub/../hello.txt", 400),
+      ("/%2e%2e/outside/private.txt", 400),
+      ("/%2E%2E/outside/private.txt", 400),
+      ("/sub/%2e%2e/%2e%2e/outside/private.txt", 400),
+      ("/.%2e/outside/private.txt", 400),
+      ("/%2e", 400),
+      ("/sub/%2e/index.html", 400),
+      ("/%2e%2e%2foutside%2fprivate.txt", 400),
+      ("/sub%2F..%2F..%2Foutside%2Fprivate.txt", 400),
+      ("/a%5C..%5Chello.txt", 400),
+      ("/hello.txt%00.html", 400),
+      ("/%00", 400),
+      ("//etc/passwd", 404),
+      ("/%2Fetc%2Fpasswd", 400),
+      ("http://h/%2e%2e/outside/private.txt", 400),
+      ("http://h/hello.txt", 200),
+      ("/.secret", 404),
+      ("/sub/.hidden", 404),
+      ("/.well-known/token", 404),
+      ("/%2esecret", 404),
+      ("/inside-link", 200),
+      ("/relative-link", 200),
+      ("/outside-link", 403),
+      ("/outside-dir/private.txt", 403),
+      ("/outside-dir/", 403),
+      ("/escape/", 403),
+      ("/escape/index.html", 403)
+    ]
+      check(target, files.handle(asked("GET", target)).status.toString(), want.toString())
+  )
+
+@test("dot files and links outside are served where allowed, and `..` is refused still")
+allowedOutside()
+  withSite(site ->
+    val open = FileServer(site, dotfiles = true, linksOutside = true)
+    for (target, want) in [
+      ("/.secret", 200),
+      ("/sub/.hidden", 200),
+      ("/.well-known/token", 200),
+      ("/outside-link", 200),
+      ("/outside-dir/private.txt", 200),
+      ("/escape/", 200),
+      ("/%2e%2e/x", 400)
+    ]
+      check(s"allowed $target", open.handle(asked("GET", target)).status.toString(), want.toString())
+  )
+
+@test("a file and a directory that may not be read are refused `403`")
+permissions()
+  withSite(site ->
+    val locked = fs.join(site, "locked.txt")
+    written(locked, "locked\n")
+    ok(fs.setPermissions(locked, 0))
+    val closed = fs.join(site, "closed")
+    ok(fs.createDir(closed))
+    written(fs.join(closed, "inner.txt"), "inner\n")
+    ok(fs.setPermissions(closed, 0))
+    defer ok(fs.setPermissions(closed, 0o700))
+    val files = FileServer(site, listing = true)
+    check("unreadable file", shown(files.handle(asked("GET", "/locked.txt"))), plain(403))
+    check("file in an unreadable directory", shown(files.handle(asked("GET", "/closed/inner.txt"))), plain(403))
+    check("unreadable directory listed", shown(files.handle(asked("GET", "/closed/"))), plain(403))
+  )
+
+@test("conditional requests are decided in RFC 9110's order")
+conditions()
+  withSite(site ->
+    val files = FileServer(site)
+    val tag = tagOf(files, "/hello.txt")
+    val strong = tag.stripPrefix("W/")
+    val date = When.toHttpDate()
+    val before = epochSeconds(1600000000).toHttpDate()
+    val after = epochSeconds(1800000000).toHttpDate()
+    for (label, headers, want) in [
+      ("none", Vector.empty[(string, string)](), Hello),
+      ("INM tag", [("If-None-Match", tag)], HelloUnchanged),
+      ("INM strong form", [("If-None-Match", strong)], HelloUnchanged),
+      ("INM list", [("If-None-Match", s"\"a\", $tag , \"b\"")], HelloUnchanged),
+      ("INM *", [("If-None-Match", "*")], HelloUnchanged),
+      ("INM other", [("If-None-Match", "\"other\"")], Hello),
+      ("INM empty", [("If-None-Match", "")], Hello),
+      ("IMS equal", [("If-Modified-Since", date)], HelloUnchanged),
+      ("IMS before", [("If-Modified-Since", before)], Hello),
+      ("IMS after", [("If-Modified-Since", after)], HelloUnchanged),
+      ("IMS rfc850", [("If-Modified-Since", "Tuesday, 14-Nov-23 22:13:20 GMT")], HelloUnchanged),
+      ("IMS asctime", [("If-Modified-Since", "Tue Nov 14 22:13:20 2023")], HelloUnchanged),
+      ("IMS invalid", [("If-Modified-Since", "yesterday")], Hello),
+      ("INM other beats IMS after", [("If-None-Match", "\"other\""), ("If-Modified-Since", after)], Hello),
+      ("INM tag beats IMS before", [("If-None-Match", tag), ("If-Modified-Since", before)], HelloUnchanged),
+      ("IM *", [("If-Match", "*")], Hello),
+      ("IM weak tag", [("If-Match", tag)], plain(412)),
+      ("IM strong form", [("If-Match", strong)], plain(412)),
+      ("IM other", [("If-Match", "\"other\"")], plain(412)),
+      ("IUS equal", [("If-Unmodified-Since", date)], Hello),
+      ("IUS after", [("If-Unmodified-Since", after)], Hello),
+      ("IUS before", [("If-Unmodified-Since", before)], plain(412)),
+      ("IUS invalid", [("If-Unmodified-Since", "never")], Hello),
+      ("IM * skips IUS before", [("If-Match", "*"), ("If-Unmodified-Since", before)], Hello),
+      ("IM other beats INM tag", [("If-Match", "\"other\""), ("If-None-Match", tag)], plain(412)),
+      ("IUS before beats IMS after", [("If-Unmodified-Since", before), ("If-Modified-Since", after)], plain(412)),
+      ("INM tag beats Range", [("If-None-Match", tag), ("Range", "bytes=0-0")], HelloUnchanged),
+      ("IM other beats Range", [("If-Match", "\"other\""), ("Range", "bytes=0-0")], plain(412))
+    ]
+      check(label, shown(files.handle(asked("GET", "/hello.txt", headers))), want)
+    check("HEAD INM tag", shown(files.handle(asked("HEAD", "/hello.txt", [("If-None-Match", tag)]))), HelloUnchanged)
+    check("index INM", files.handle(asked("GET", "/", [("If-None-Match", tag)])).status.toString(), "200")
+    val other = tagOf(files, "/noext")
+    assertEq(other != tag, true)
+    ok(fs.setModified(fs.join(site, "noext"), epochSeconds(1700000001)))
+    assertEq(tagOf(files, "/noext") != other, true)
+  )
+
+// What `hello.txt` answers to a `Range` honoured as bytes `first` to `last`.
+part(first: int, last: int) -> string =
+  s"206 Content-Type=$Text ETag=W/\"d-60a24181e4000\" $Dated Accept-Ranges=bytes Content-Range=bytes $first-$last/13 length=${last - first + 1}"
+
+// What a file of `size` bytes whose tag begins with `hex` answers to a `Range` it cannot satisfy.
+unsatisfiable(hex: string, size: int) -> string =
+  s"416 Content-Type=$Text ETag=W/\"$hex-60a24181e4000\" $Dated Accept-Ranges=bytes Content-Range=bytes */$size"
+
+@test("a single byte range is answered `206`, one past the end `416`, and any other the whole file")
+ranges()
+  withSite(site ->
+    val files = FileServer(site)
+    for (spec, want) in [
+      ("bytes=0-0", part(0, 0)),
+      ("bytes=0-12", part(0, 12)),
+      ("bytes=12-12", part(12, 12)),
+      ("bytes=5-", part(5, 12)),
+      ("bytes=-5", part(8, 12)),
+      ("bytes=-1", part(12, 12)),
+      ("bytes=-13", part(0, 12)),
+      ("bytes=-999", part(0, 12)),
+      ("bytes=0-999", part(0, 12)),
+      ("bytes=7-99999999999999999999999", part(7, 12)),
+      ("bytes=13-", unsatisfiable("d", 13)),
+      ("bytes=13-20", unsatisfiable("d", 13)),
+      ("bytes=99999999999999999999999-", unsatisfiable("d", 13)),
+      ("bytes=-0", unsatisfiable("d", 13)),
+      ("bytes=5-2", Hello),
+      ("bytes=a-b", Hello),
+      ("bytes=1", Hello),
+      ("bytes=-", Hello),
+      ("bytes=", Hello),
+      ("bytes", Hello),
+      ("items=0-1", Hello),
+      ("bytes=0-1,3-4", Hello),
+      ("bytes=0-1,99-", Hello),
+      ("bytes=+1-2", Hello),
+      ("bytes=0x1-2", Hello),
+      ("bytes=0-1-2", Hello),
+      ("BYTES=0-1", part(0, 1)),
+      (" bytes = 0-1 ", part(0, 1)),
+      ("bytes=0-1,", part(0, 1)),
+      ("bytes=, 2-3", part(2, 3))
+    ]
+      check(s"`$spec`", shown(files.handle(asked("GET", "/hello.txt", [("Range", spec)]))), want)
+    for (spec, want) in [
+      ("bytes=0-", unsatisfiable("0", 0)),
+      ("bytes=0-0", unsatisfiable("0", 0)),
+      ("bytes=-5", whole(Text, "0", 0)),
+      ("bytes=-0", unsatisfiable("0", 0))
+    ]
+      check(s"empty `$spec`", shown(files.handle(asked("GET", "/empty.txt", [("Range", spec)]))), want)
+    check("HEAD ignores Range", shown(files.handle(asked("HEAD", "/hello.txt", [("Range", "bytes=0-0")]))), Hello)
+  )
+
+@test("`If-Range` honours a range only for a strong tag that matches or the file's exact date")
+ifRange()
+  withSite(site ->
+    val files = FileServer(site)
+    val tag = tagOf(files, "/hello.txt")
+    val date = When.toHttpDate()
+    for (label, value, want) in [
+      ("weak tag", tag, Hello),
+      ("strong form of the tag", tag.stripPrefix("W/"), Hello),
+      ("other tag", "\"other\"", Hello),
+      ("the date", date, part(0, 4)),
+      ("an earlier date", epochSeconds(1600000000).toHttpDate(), Hello),
+      ("a later date", epochSeconds(1800000000).toHttpDate(), Hello),
+      ("not a date", "soon", Hello)
+    ]
+      check(
+        s"If-Range $label",
+        shown(files.handle(asked("GET", "/hello.txt", [("Range", "bytes=0-4"), ("If-Range", value)]))),
+        want
+      )
+    check("If-Range without Range", shown(files.handle(asked("GET", "/hello.txt", [("If-Range", date)]))), Hello)
+  )

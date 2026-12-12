@@ -1,0 +1,108 @@
+module tests
+
+// The README's examples: assets served with their `Cache-Control` and redirected to their index, the
+// site's pages at the root, `/health` and a literal route beside the wildcard answered by their own
+// routes, the table's `HEAD` and `405`; the same router built; a route of no wildcard; and the table
+// of types extended.
+import avin.fs
+import avin.net.http
+import avin.net.http.Response
+import dev.turbineserver.static.{files, FileServer, MimeTypes}
+import dev.turbineserver.turbine.{get, router, Router, RouteTable}
+
+// The README's router, its directories `public` and `site` given.
+readmeApp(public: string, site: string) -> Router = router
+  get("/health", _ -> Response.text(200, "ok"))
+  get("/assets/*file", files(FileServer(public, cacheControl = Some("public, max-age=3600"))))
+  get("/*page", files(site))
+
+// The same router, built.
+readmeBuilt(public: string, site: string) -> Router = router()
+  .get("/health", _ -> Response.text(200, "ok"))
+  .get("/assets/*file", files(FileServer(public, cacheControl = Some("public, max-age=3600"))))
+  .get("/*page", files(site))
+
+// Runs `body` with the README's `public` and `site` directories, made in a temporary directory.
+withReadmeDirs(body: (string, string) -> unit)
+  val top = ok(fs.tempDir("turbine-static-readme"))
+  defer ok(top.close())
+  val public = fs.join(top.path, "public")
+  val site = fs.join(top.path, "site")
+  ok(fs.createDirAll(public))
+  ok(fs.createDirAll(fs.join(site, "about")))
+  written(fs.join(public, "app.css"), "p {}\n")
+  written(fs.join(public, "index.html"), "<p>assets</p>\n")
+  written(fs.join(public, "favicon.ico"), "icon")
+  written(fs.join(site, "index.html"), "<p>home</p>\n")
+  written(fs.join([site, "about", "index.html"]), "<p>about</p>\n")
+  written(fs.join(site, "health"), "a file named like a route\n")
+  body(public, site)
+
+// The README's claims about the example, against `table`.
+readmeAnswers(table: RouteTable)
+  val css = table.handle(asked("GET", "/assets/app.css"))
+  check(
+    "css",
+    s"${shown(css)} ${css.streamed.isDefined}",
+    s"200 Content-Type=text/css; charset=utf-8 ETag=W/\"5-60a24181e4000\" $Dated Accept-Ranges=bytes Cache-Control=public, max-age=3600 length=5 true"
+  )
+  check("assets", shown(table.handle(asked("GET", "/assets"))), "301 Location=/assets/")
+  check(
+    "assets index",
+    shown(table.handle(asked("GET", "/assets/"))),
+    s"200 Content-Type=$Page ETag=W/\"e-60a24181e4000\" $Dated Accept-Ranges=bytes Cache-Control=public, max-age=3600 length=14"
+  )
+  check("home", shown(table.handle(asked("GET", "/"))), whole(Page, "c", 12))
+  check("about", shown(table.handle(asked("GET", "/about/"))), whole(Page, "d", 13))
+  val health = table.handle(asked("GET", "/health"))
+  check("health", s"${health.status} ${health.text}", "200 ok")
+  check("head", shown(table.handle(asked("HEAD", "/assets/app.css"))), shown(css))
+  check("posted", shown(table.handle(asked("POST", "/assets/app.css"))), s"${plain(405)} Allow=GET, HEAD")
+
+@test("the README's router serves the assets and the site, and `/health` by its own route")
+readmeRouter()
+  withReadmeDirs((public, site) ->
+    val table = readmeApp(public, site).compile().ok.get
+    readmeAnswers(table)
+    val listing = table.endpoints.map(e -> s"${e.method} ${e.pattern}")
+    assertEq(listing, ["GET /health", "GET /assets/*file", "GET /*page"])
+  )
+
+@test("the README's router built answers alike")
+readmeBuiltRouter()
+  withReadmeDirs((public, site) -> readmeAnswers(readmeBuilt(public, site).compile().ok.get))
+
+@test("the README's router through a server")
+readmeServed()
+  withReadmeDirs((public, site) ->
+    val server = ok(http.serve("127.0.0.1", 0, readmeApp(public, site).compile().ok.get.handle))
+    defer server.shutdown()
+    val base = s"http://127.0.0.1:${server.port()}"
+    val css = ok(http.get(base + "/assets/app.css"))
+    assertEq(s"${css.status} ${css.header("Cache-Control")} ${css.text}", "200 Some(public, max-age=3600) p {}\n")
+    assertEq(ok(http.get(base + "/about/")).text, "<p>about</p>\n")
+  )
+
+@test("a literal route beside the wildcard and a route of no wildcard")
+readmeOtherRoutes()
+  withReadmeDirs((public, site) ->
+    val routes = router
+      get("/assets/*file", files(public))
+      get("/assets/manifest.json", _ -> Response.text(200, "the manifest"))
+      get("/favicon.ico", files(public))
+    val table = compiled(routes)
+    assertEq(table.handle(asked("GET", "/assets/manifest.json")).text, "the manifest")
+    check("favicon", shown(table.handle(asked("GET", "/favicon.ico"))), whole("image/x-icon", "4", 4))
+  )
+
+@test("the README's table of types extended")
+readmeTypes()
+  val types = MimeTypes.standard.with("avin", "text/x-avin; charset=utf-8")
+  assertEq(types.typeOf("main.avin"), "text/x-avin; charset=utf-8")
+  assertEq(MimeTypes.standard.typeOf("main.avin"), "application/octet-stream")
+  assertEq(types.withFallback("text/plain").typeOf("README"), "text/plain")
+  withReadmeDirs((public, site) ->
+    written(fs.join(site, "main.avin"), "main()\n")
+    val served = files(FileServer(site, types = types))(asked("GET", "/main.avin"))
+    assertEq(served.header("Content-Type"), Some("text/x-avin; charset=utf-8"))
+  )

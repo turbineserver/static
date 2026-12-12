@@ -1,0 +1,234 @@
+module tests
+
+// The file server in compiled turbine route tables: the `*name` patterns it is routed by, binding the
+// rest of the path, decoded; a server under a prefix, at the root, under a scope and below a
+// parameter, the prefix's segments naming no file; `HEAD` answered by the `GET` route; the table's
+// `405` for another method and its `404` outside every route; a literal route beating the wildcard;
+// a route of no wildcard naming its file by the whole path; middleware covering the files; the block
+// form and the builder form answering alike; and bodies as a client receives them through a server.
+import avin.fs
+import avin.net.http
+import avin.net.http.{Handler, Response}
+import dev.turbineserver.static.{files, FileServer}
+import dev.turbineserver.turbine.{get, Middleware, mount, post, router, Router, RouteTable, scope, use}
+
+// The table `r` compiles to, trapping where it does not compile.
+compiled(r: Router) -> RouteTable = r.compile() match
+  Ok(table) -> table
+  Err(problems) -> fail(s"the router does not compile: ${problems.mkString("; ")}")
+
+// A handler answering 200 with `text`.
+saying(text: string) -> Handler = _ -> Response.text(200, text)
+
+@test("a last `*name` segment binds the rest of the path, decoded, none of it or several segments")
+restPatterns()
+  val routes = router
+    get("/files/*path", r -> Response.text(200, s"[${r.param("path")}]"))
+    get("/u/:id/*rest", r -> Response.text(200, s"${r.param("id")} [${r.param("rest")}]"))
+    get("/*all", r -> Response.text(200, s"all [${r.param("all")}]"))
+    scope("/g")
+      get("/*rest", r -> Response.text(200, s"<${r.param("rest")}>"))
+  val echo = compiled(routes)
+  for (target, want) in [
+    ("/files", "[]"),
+    ("/files/", "[]"),
+    ("/files/a", "[a]"),
+    ("/files/a/b/c", "[a/b/c]"),
+    ("/files/a%2Fb", "[a/b]"),
+    ("/u/7/x/y", "7 [x/y]"),
+    ("/u/7", "7 []"),
+    ("/u//x", "all [u//x]"),
+    ("/", "all []"),
+    ("/other/x", "all [other/x]"),
+    ("/*", "all [*]"),
+    ("/g/x/y", "<x/y>"),
+    ("/g", "<>")
+  ]
+    check(target, echo.handle(asked("GET", target)).text, want)
+
+// An app serving `site` under `/static` and its `sub` directory at the root, with an upload route, a
+// health route and the site again under `/v1/assets` and below a parameter, declared by blocks.
+blockApp(site: string) -> Router = router
+  get("/health", saying("ok"))
+  get("/static/*file", files(site))
+  get("/static/manifest.json", saying("the manifest"))
+  get("/*page", files(FileServer(fs.join(site, "sub"))))
+  post("/static/upload", _ -> Response.text(201, "made"))
+  scope("/v1")
+    get("/assets/*file", files(site))
+  get("/u/:id/files/*file", files(site))
+
+// The same app, built.
+builtApp(site: string) -> Router = router()
+  .get("/health", saying("ok"))
+  .get("/static/*file", files(site))
+  .get("/static/manifest.json", saying("the manifest"))
+  .get("/*page", files(FileServer(fs.join(site, "sub"))))
+  .post("/static/upload", _ -> Response.text(201, "made"))
+  .mount("/v1", router().get("/assets/*file", files(site)))
+  .get("/u/:id/files/*file", files(site))
+
+// What the app's table answers, for an app declared either way.
+appAnswers(app: (string) -> Router)
+  withSite(site ->
+    val table = compiled(app(site))
+    for (method, target, want) in [
+      ("GET", "/static/hello.txt", Hello),
+      ("GET", "/static", "301 Location=/static/"),
+      ("GET", "/static?v=2", "301 Location=/static/?v=2"),
+      ("GET", "/static/", Home),
+      ("GET", "/static/sub", "301 Location=/static/sub/"),
+      ("GET", "/static/sub/", SubHome),
+      ("GET", "/static/sub/index.html", SubHome),
+      ("GET", "/static/caf%C3%A9.txt", whole(Text, "3", 3)),
+      ("GET", "/static/%2e%2e/outside/private.txt", plain(400)),
+      ("GET", "/static/../outside/private.txt", plain(400)),
+      ("GET", "/static/sub%2F..%2F..%2Foutside%2Fprivate.txt", plain(400)),
+      ("GET", "/static/a%5C..%5Chello.txt", plain(400)),
+      ("GET", "/static/.secret", plain(404)),
+      ("GET", "/static/outside-link", plain(403)),
+      ("GET", "/static/missing", plain(404)),
+      ("HEAD", "/static/hello.txt", Hello),
+      ("POST", "/static/hello.txt", s"${plain(405)} Allow=GET, HEAD"),
+      ("DELETE", "/static/", s"${plain(405)} Allow=GET, HEAD"),
+      ("POST", "/static/upload", s"201 Content-Type=$Text"),
+      ("GET", "/static/manifest.json", s"200 Content-Type=$Text"),
+      ("GET", "/health", s"200 Content-Type=$Text"),
+      ("GET", "/index.html", SubHome),
+      ("GET", "/", SubHome),
+      ("GET", "/hello.txt", plain(404)),
+      ("GET", "/v1/assets/hello.txt", Hello),
+      ("GET", "/v1/assets", "301 Location=/v1/assets/"),
+      ("GET", "/v1/assets/", Home),
+      ("GET", "/u/7/files/hello.txt", Hello),
+      ("GET", "/u/7/files/sub", "301 Location=/u/7/files/sub/"),
+      ("GET", "/u/7/files/%2e%2e/hello.txt", plain(400))
+    ]
+      check(s"$method $target", shown(table.handle(asked(method, target))), want)
+    assertEq(table.handle(asked("GET", "/static/manifest.json")).text, "the manifest")
+  )
+
+@test("a server under a prefix, at the root, in a scope and below a parameter, in the block form")
+blockAnswers()
+  appAnswers(blockApp)
+
+@test("a server under a prefix, at the root, in a scope and below a parameter, in the builder form")
+builtAnswers()
+  appAnswers(builtApp)
+
+@test("the block form and the builder form list the same routes")
+sameEndpoints()
+  withSite(site ->
+    val listing = (t: RouteTable) -> t.endpoints.map(e -> s"${e.method} ${e.pattern}")
+    val block = listing(compiled(blockApp(site)))
+    assertEq(
+      block,
+      [
+        "GET /health", "GET /static/*file", "GET /static/manifest.json", "GET /*page", "POST /static/upload",
+        "GET /u/:id/files/*file", "GET /v1/assets/*file"
+      ]
+    )
+    assertEq(listing(compiled(builtApp(site))), block)
+  )
+
+@test("the table answers `404` outside every route, and the server `404` for what is not under its root")
+notFound()
+  withSite(site ->
+    val routes = router
+      get("/assets/*file", files(site))
+    val table = compiled(routes)
+    check("outside", shown(table.handle(asked("GET", "/nothing"))), plain(404))
+    check("outside, posted", shown(table.handle(asked("POST", "/nothing"))), plain(404))
+    check("missing file", shown(table.handle(asked("GET", "/assets/nothing"))), plain(404))
+    check("posted file", shown(table.handle(asked("POST", "/assets/hello.txt"))), s"${plain(405)} Allow=GET, HEAD")
+  )
+
+@test("a route of no wildcard names its file by the whole path")
+plainRoute()
+  withSite(site ->
+    val routes = router
+      get("/hello.txt", files(site))
+      get("/sub/", files(site))
+    val table = compiled(routes)
+    check("file", shown(table.handle(asked("GET", "/hello.txt"))), Hello)
+    check("directory", shown(table.handle(asked("GET", "/sub/"))), SubHome)
+  )
+
+@test("middleware in the server's scope covers its files, its errors and the table's `405`")
+covered()
+  withSite(site ->
+    val stamped: Middleware = h -> r -> h(r).withHeader("Cache-Control", "max-age=60")
+    val routes = router
+      get("/health", saying("ok"))
+      scope("/assets")
+        use(stamped)
+        get("/*file", files(site))
+    val table = compiled(routes)
+    check(
+      "file",
+      shown(table.handle(asked("GET", "/assets/hello.txt"))),
+      s"200 Content-Type=$Text ETag=W/\"d-60a24181e4000\" $Dated Accept-Ranges=bytes Cache-Control=max-age=60 length=13"
+    )
+    check("missing", shown(table.handle(asked("GET", "/assets/missing"))), s"${plain(404)} Cache-Control=max-age=60")
+    check(
+      "posted",
+      shown(table.handle(asked("POST", "/assets/hello.txt"))),
+      s"${plain(405)} Cache-Control=max-age=60 Allow=GET, HEAD"
+    )
+    check("outside", shown(table.handle(asked("GET", "/health"))), s"200 Content-Type=$Text")
+  )
+
+@test("through a server: bodies, ranges, conditional answers and refusals as a client receives them")
+throughServer()
+  withSite(site ->
+    val routes = router
+      get("/static/*file", files(FileServer(site, listing = true)))
+    val table = compiled(routes)
+    val server = ok(http.serve("127.0.0.1", 0, table.handle))
+    defer server.shutdown()
+    val base = s"http://127.0.0.1:${server.port()}/static"
+    for (label, target, headers, want) in [
+      ("whole", "/hello.txt", Vector.empty[(string, string)](), "200 length=13 [hello, world/]"),
+      ("index", "/", Vector.empty[(string, string)](), "200 length=12 [<p>home</p>/]"),
+      ("range", "/hello.txt", [("Range", "bytes=7-11")], "206 length=5 [world]"),
+      ("first byte", "/hello.txt", [("Range", "bytes=0-0")], "206 length=1 [h]"),
+      ("suffix", "/hello.txt", [("Range", "bytes=-6")], "206 length=6 [world/]"),
+      ("open", "/hello.txt", [("Range", "bytes=12-")], "206 length=1 [/]"),
+      ("unsatisfiable", "/hello.txt", [("Range", "bytes=50-")], "416 length=22 [Range Not Satisfiable/]"),
+      ("multiple", "/hello.txt", [("Range", "bytes=0-1,3-4")], "200 length=13 [hello, world/]"),
+      ("empty", "/empty.txt", Vector.empty[(string, string)](), "200 length=0 []"),
+      ("not modified", "/hello.txt", [("If-Modified-Since", When.toHttpDate())], "304 length=- []"),
+      ("traversal", "/%2e%2e/outside/private.txt", Vector.empty[(string, string)](), "400 length=12 [Bad Request/]"),
+      ("link out", "/outside-link", Vector.empty[(string, string)](), "403 length=10 [Forbidden/]"),
+      ("dotfile", "/.secret", Vector.empty[(string, string)](), "404 length=10 [Not Found/]")
+    ]
+      val r = ok(http.get(base + target, headers))
+      check(
+        label,
+        s"${r.status} length=${r.header("Content-Length").getOrElse("-")} [${r.text.replace("\n", "/")}]",
+        want
+      )
+    val h = ok(http.head(base + "/hello.txt"))
+    assertEq(
+      s"${h.status} length=${h.header("Content-Length").getOrElse("-")} body=${h.body.length} type=${h.header("Content-Type").getOrElse("-")}",
+      s"200 length=13 body=0 type=$Text"
+    )
+    val hr = ok(http.head(base + "/hello.txt", [("Range", "bytes=0-0")]))
+    assertEq(
+      s"${hr.status} length=${hr.header("Content-Length").getOrElse("-")} body=${hr.body.length}",
+      "200 length=13 body=0"
+    )
+  )
+
+@test("through a server: a file read a byte at a time, whole and as a range, arrives as it is")
+smallChunks()
+  withSite(site ->
+    val routes = router
+      get("/*file", files(FileServer(site, chunkBytes = 1)))
+    val table = compiled(routes)
+    val server = ok(http.serve("127.0.0.1", 0, table.handle))
+    defer server.shutdown()
+    val base = s"http://127.0.0.1:${server.port()}"
+    assertEq(ok(http.get(base + "/hello.txt")).text, "hello, world\n")
+    assertEq(ok(http.get(base + "/hello.txt", [("Range", "bytes=7-11")])).text, "world")
+  )

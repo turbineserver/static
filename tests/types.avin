@@ -1,0 +1,151 @@
+module tests
+
+// The content types of files: the common files of the web by extension, case aside; names with no
+// extension, a dot file, a trailing `.`, an unknown extension and a `.` in a directory's name; a
+// table extended and its fallback replaced, the original kept; and the extensions and types that
+// trap.
+import dev.turbineserver.static.{FileServer, MimeTypes}
+
+@test("the standard table gives the common files of the web their types, case aside")
+standardTypes()
+  val t = MimeTypes.standard
+  for (name, want) in [
+    ("a.html", "text/html; charset=utf-8"),
+    ("A.HTM", "text/html; charset=utf-8"),
+    ("s.css", "text/css; charset=utf-8"),
+    ("app.JS", "text/javascript; charset=utf-8"),
+    ("m.mjs", "text/javascript; charset=utf-8"),
+    ("c.cjs", "text/javascript; charset=utf-8"),
+    ("r.txt", "text/plain; charset=utf-8"),
+    ("d.md", "text/markdown; charset=utf-8"),
+    ("t.csv", "text/csv; charset=utf-8"),
+    ("t.tsv", "text/tab-separated-values; charset=utf-8"),
+    ("c.ics", "text/calendar; charset=utf-8"),
+    ("s.vtt", "text/vtt; charset=utf-8"),
+    ("d.json", "application/json"),
+    ("x.map", "application/json"),
+    ("l.jsonld", "application/ld+json"),
+    ("m.webmanifest", "application/manifest+json"),
+    ("x.xml", "application/xml"),
+    ("x.xhtml", "application/xhtml+xml"),
+    ("f.rss", "application/rss+xml"),
+    ("f.atom", "application/atom+xml"),
+    ("c.yaml", "application/yaml"),
+    ("c.yml", "application/yaml"),
+    ("c.toml", "application/toml"),
+    ("w.wasm", "application/wasm"),
+    ("d.pdf", "application/pdf"),
+    ("a.zip", "application/zip"),
+    ("a.tar.gz", "application/gzip"),
+    ("a.tar", "application/x-tar"),
+    ("b.bin", "application/octet-stream"),
+    ("i.svg", "image/svg+xml"),
+    ("i.png", "image/png"),
+    ("i.apng", "image/apng"),
+    ("i.jpg", "image/jpeg"),
+    ("i.JPEG", "image/jpeg"),
+    ("i.gif", "image/gif"),
+    ("i.webp", "image/webp"),
+    ("i.avif", "image/avif"),
+    ("favicon.ico", "image/x-icon"),
+    ("i.bmp", "image/bmp"),
+    ("i.tif", "image/tiff"),
+    ("i.tiff", "image/tiff"),
+    ("f.woff", "font/woff"),
+    ("f.woff2", "font/woff2"),
+    ("f.ttf", "font/ttf"),
+    ("f.otf", "font/otf"),
+    ("a.mp3", "audio/mpeg"),
+    ("a.ogg", "audio/ogg"),
+    ("a.oga", "audio/ogg"),
+    ("a.opus", "audio/opus"),
+    ("a.wav", "audio/wav"),
+    ("a.flac", "audio/flac"),
+    ("a.m4a", "audio/mp4"),
+    ("a.aac", "audio/aac"),
+    ("v.mp4", "video/mp4"),
+    ("v.m4v", "video/mp4"),
+    ("v.webm", "video/webm"),
+    ("v.ogv", "video/ogg"),
+    ("v.mov", "video/quicktime")
+  ]
+    check(name, t.typeOf(name), want)
+
+@test("a name with no extension, or one the table does not know, has the fallback type")
+fallbackTypes()
+  val t = MimeTypes.standard
+  for (name, want) in [
+    ("noext", "application/octet-stream"),
+    (".bashrc", "application/octet-stream"),
+    ("trailing.", "application/octet-stream"),
+    ("x.unknown", "application/octet-stream"),
+    ("dir.d/file", "application/octet-stream"),
+    ("dir/a.css", "text/css; charset=utf-8"),
+    ("", "application/octet-stream"),
+    ("é.html", "text/html; charset=utf-8")
+  ]
+    check(s"`$name`", t.typeOf(name), want)
+
+@test("a table extended and given another fallback leaves the original as it was")
+extendedTypes()
+  val t = MimeTypes.standard
+  val more = t.with("AVIN", "text/x-avin; charset=utf-8").with("txt", "text/x-other").withFallback("text/plain")
+  assertEq(
+    s"${more.typeOf("m.avin")} | ${more.typeOf("r.txt")} | ${more.typeOf("r.css")} | ${more.typeOf("none")}",
+    "text/x-avin; charset=utf-8 | text/x-other | text/css; charset=utf-8 | text/plain"
+  )
+  assertEq(
+    s"${t.typeOf("m.avin")} | ${t.typeOf("r.txt")} | ${t.get("PNG")} | ${t.get("nope")}",
+    "application/octet-stream | text/plain; charset=utf-8 | Some(image/png) | None"
+  )
+  assertEq(s"${t.fallback} / ${more.fallback}", "application/octet-stream / text/plain")
+
+@test("a content type with a parameter and an extension of one part are taken")
+acceptedTypes()
+  assertEq(MimeTypes.standard.with("avin", "text/x-avin; charset=utf-8").typeOf("m.avin"), "text/x-avin; charset=utf-8")
+  assertEq(MimeTypes.standard.with("tar", "application/x-tar").typeOf("a.tar"), "application/x-tar")
+
+@test(should_trap: "`text/x-avin\nX-Evil: 1` is not a content type")
+typeWithLineBreak()
+  _ = MimeTypes.standard.with("avin", "text/x-avin\nX-Evil: 1")
+
+@test(should_trap: "`tar.gz` is not a file extension")
+extensionWithDot()
+  _ = MimeTypes.standard.with("tar.gz", "application/gzip")
+
+@test(should_trap: "`` is not a file extension")
+emptyExtension()
+  _ = MimeTypes.standard.with("", "text/plain")
+
+@test(should_trap: "`a/b` is not a file extension")
+extensionWithSlash()
+  _ = MimeTypes.standard.with("a/b", "text/plain")
+
+@test(should_trap: "`` is not a content type")
+emptyType()
+  _ = MimeTypes.standard.with("x", "")
+
+@test(should_trap: "`text/plain\r` is not a content type")
+fallbackWithReturn()
+  _ = MimeTypes.standard.withFallback("text/plain\r")
+
+@test("a `Cache-Control` with no line break and a chunk of one byte are taken")
+acceptedServers()
+  assertEq(FileServer("/srv", cacheControl = Some("no-cache")).cacheControl, Some("no-cache"))
+  assertEq(FileServer("/srv", chunkBytes = 1).chunkBytes, 1)
+
+@test(should_trap: "the Cache-Control `max-age=1\nX-Evil: 1` holds a line break")
+cacheControlWithLineBreak()
+  _ = FileServer("/srv", cacheControl = Some("max-age=1\nX-Evil: 1"))
+
+@test(should_trap: "the Cache-Control `no-cache\r` holds a line break")
+cacheControlWithReturn()
+  _ = FileServer("/srv", cacheControl = Some("no-cache\r"))
+
+@test(should_trap: "a chunk of 0 bytes: a chunk is at least one byte")
+zeroChunk()
+  _ = FileServer("/srv", chunkBytes = 0)
+
+@test(should_trap: "a chunk of -1 bytes: a chunk is at least one byte")
+negativeChunk()
+  _ = FileServer("/srv", chunkBytes = -1)

@@ -5,9 +5,8 @@ module tests
 // directory's index and listing, every path traversal it refuses (plain, escaped, `/` and `\` and NUL
 // in a segment, an absolute URL, a link leading out of the root, through an index too), dot files, a
 // file that may not be read, the order of conditional requests, byte ranges at their edges and
-// malformed, `If-Range` by entity tag and by date, `HEAD`, `Cache-Control` and an error page.
+// malformed, `If-Range` by entity tag and by date, `HEAD`, `Cache-Control`.
 import avin.fs
-import avin.net.http.Response
 import avin.time.epochSeconds
 import dev.turbineserver.static.FileServer
 
@@ -73,7 +72,7 @@ listings()
     assertEq(all.text.contains(".dot"), true)
   )
 
-@test("`Cache-Control` is sent with a file and its `304`, not with an error, and an error page renders errors")
+@test("`Cache-Control` is sent with a file and its `304`, not with an error")
 cacheAndErrors()
   withSite(site ->
     val cached = FileServer(site, cacheControl = Some("public, max-age=60"))
@@ -89,15 +88,6 @@ cacheAndErrors()
       s"$HelloUnchanged Cache-Control=public, max-age=60"
     )
     check("cache 404", shown(cached.handle(asked("GET", "/missing"))), plain(404))
-    val json = FileServer(site, errors = s -> Response.json(s, s"{\"status\": $s}"))
-    val missing = json.handle(asked("GET", "/missing"))
-    check("error page", s"${shown(missing)} ${missing.text}", "404 Content-Type=application/json {\"status\": 404}")
-    val denied = json.handle(asked("POST", "/hello.txt"))
-    check(
-      "error page 405",
-      s"${shown(denied)} ${denied.text}",
-      "405 Content-Type=application/json Allow=GET, HEAD {\"status\": 405}"
-    )
   )
 
 @test("every way out of the root is refused, and names beginning with `.` are not served")

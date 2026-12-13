@@ -65,7 +65,6 @@ with a default:
 | `cacheControl` | `None` | A `Cache-Control` sent with each file and each `304`. A line break in it traps. |
 | `types` | `MimeTypes.standard` | The content types of files, by extension. |
 | `chunkBytes` | `65536` | How much of a file is read at a time as it is sent. Less than one traps. |
-| `errors` | `plainError` | The engine's `ErrorPage` rendering the answers for error statuses. |
 
 `MimeTypes.standard` knows the types of the web's pages, styles, scripts, data, images, fonts, audio,
 video and archives, compared without regard to case, every `text/` type saying `charset=utf-8`; a name
@@ -104,3 +103,9 @@ new table; an extension that is empty or holds a `.` or `/`, or a type holding a
 The handler answers what its route matches. Middleware in the router or scope holding the route
 covers its answers, its errors among them, and the table's own `405` for the path. A path no route
 matches is the table's `404`, not the server's.
+
+Every error the handler answers is a turbine `StatusError` rendered by `errorResponse`, so it is in
+the `errorFormat` of the router holding the route (a mounted router's own, else the one it is mounted
+in), and in `plainErrors` where the request has no router, as when the handler is called directly. The
+bodies are the format's; a `405` always carries `Allow: GET, HEAD` and a `416` its `Content-Range`,
+whatever the format answers.

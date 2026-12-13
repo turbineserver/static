@@ -5,12 +5,17 @@ module tests
 // parameter, the prefix's segments naming no file; `HEAD` answered by the `GET` route; the table's
 // `405` for another method and its `404` outside every route; a literal route beating the wildcard;
 // a route of no wildcard naming its file by the whole path; middleware covering the files; the block
-// form and the builder form answering alike; and bodies as a client receives them through a server.
+// form and the builder form answering alike; the router's error format rendering every error status
+// the files answer, a mounted router's own format, and a `HEAD` of a missing file; and bodies as a
+// client receives them through a server.
 import avin.fs
 import avin.net.http
 import avin.net.http.{Handler, Response}
 import dev.turbineserver.static.{files, FileServer}
-import dev.turbineserver.turbine.{get, Middleware, mount, post, router, Router, RouteTable, scope, use}
+
+import dev.turbineserver.turbine.{
+  ErrorFormat, errorFormat, get, Middleware, mount, post, router, Router, RouteTable, scope, use
+}
 
 // The table `r` compiles to, trapping where it does not compile.
 compiled(r: Router) -> RouteTable = r.compile() match
@@ -231,4 +236,91 @@ smallChunks()
     val base = s"http://127.0.0.1:${server.port()}"
     assertEq(ok(http.get(base + "/hello.txt")).text, "hello, world\n")
     assertEq(ok(http.get(base + "/hello.txt", [("Range", "bytes=7-11")])).text, "world")
+  )
+
+// An error format rendering `E` and the status, and giving the `Allow` and `Content-Range` headers a
+// value of its own, to see which the error's headers replace.
+val Shaped: ErrorFormat = (e, _) ->
+  Response.text(e.status, s"E${e.status}").withHeader("Allow", "format").withHeader("Content-Range", "format")
+
+// A response as its status, body and the two headers `Shaped` sets.
+framed(r: Response) -> string =
+  s"${r.status} ${r.text} Allow=${r.header("Allow").getOrElse("-")} Content-Range=${r.header("Content-Range").getOrElse("-")}"
+
+@test("the router's error format renders every error the files answer, each error's headers kept")
+errorFormats()
+  withSite(site ->
+    val routes = router
+      errorFormat(Shaped)
+      get("/assets/*file", files(site))
+    val table = compiled(routes)
+    val formatted = "Allow=format Content-Range=format"
+    for (method, target, headers, want) in [
+      ("GET", "/assets/%2e%2e/outside/private.txt", [], s"400 E400 $formatted"),
+      ("GET", "/assets/outside-link", [], s"403 E403 $formatted"),
+      ("GET", "/assets/missing", [], s"404 E404 $formatted"),
+      ("GET", "/assets/.secret", [], s"404 E404 $formatted"),
+      ("GET", "/assets/hello.txt/", [], s"404 E404 $formatted"),
+      ("POST", "/assets/hello.txt", [], "405 E405 Allow=GET, HEAD Content-Range=format"),
+      ("GET", "/assets/hello.txt", [("If-Match", "\"other\"")], s"412 E412 $formatted"),
+      ("GET", "/assets/hello.txt", [("Range", "bytes=13-")], "416 E416 Allow=format Content-Range=bytes */13")
+    ]
+      check(s"$method $target", framed(table.handle(asked(method, target, headers))), want)
+    val unsatisfied = table.handle(asked("GET", "/assets/hello.txt", [("Range", "bytes=13-")]))
+    assertEq(unsatisfied.header("Accept-Ranges"), Some("bytes"))
+    assertEq(unsatisfied.header("ETag").isDefined, true)
+    assertEq(table.handle(asked("GET", "/assets/hello.txt")).status, 200)
+    assertEq(table.handle(asked("GET", "/assets/sub/")).status, 200)
+  )
+
+@test("a file server called with no table answers in the plain format")
+plainWithoutTable()
+  withSite(site ->
+    val r = FileServer(site).handle(asked("GET", "/missing"))
+    assertEq(framed(r), "404 Not Found\n Allow=- Content-Range=-")
+  )
+
+@test("a file server under a mounted router renders in that router's format, the root's elsewhere")
+mountedFormats()
+  withSite(site ->
+    val Mounted: ErrorFormat = (e, _) -> Response.text(e.status, s"mounted ${e.status}")
+    val inner = router
+      get("/files/*file", files(site))
+    val api = router
+      errorFormat(Mounted)
+      get("/files/*file", files(site))
+      mount("/more", inner)
+    val routes = router
+      errorFormat(Shaped)
+      get("/assets/*file", files(site))
+      mount("/api", api)
+      mount("/plain", inner)
+    val table = compiled(routes)
+    for (method, target, want) in [
+      ("GET", "/assets/missing", "404 E404"),
+      ("GET", "/api/files/missing", "404 mounted 404"),
+      ("POST", "/api/files/hello.txt", "405 mounted 405"),
+      ("GET", "/api/more/files/missing", "404 mounted 404"),
+      ("GET", "/plain/files/missing", "404 E404"),
+      ("GET", "/api/files/hello.txt", "200 ")
+    ]
+      val r = table.handle(asked(method, target))
+      check(s"$method $target", s"${r.status} ${r.text}", want)
+    assertEq(table.handle(asked("POST", "/api/files/hello.txt")).header("Allow"), Some("GET, HEAD"))
+  )
+
+@test("`HEAD` of a missing file is answered `404` in the router's format")
+headMissing()
+  withSite(site ->
+    val routes = router
+      errorFormat(Shaped)
+      get("/*file", files(site))
+    val table = compiled(routes)
+    val r = table.handle(asked("HEAD", "/missing"))
+    assertEq(framed(r), s"404 E404 Allow=format Content-Range=format")
+    val server = ok(http.serve("127.0.0.1", 0, table.handle))
+    defer server.shutdown()
+    val h = ok(http.head(s"http://127.0.0.1:${server.port()}/missing"))
+    assertEq(s"${h.status} body=${h.body.length}", "404 body=0")
+    assertEq(h.header("Content-Length"), Some("4"))
   )

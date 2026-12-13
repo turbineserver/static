@@ -10,7 +10,7 @@ import avin.fs
 import avin.fs.File
 import avin.io.{IoError, PermissionDenied}
 import avin.net.Url
-import avin.net.http.{BodyWriter, ErrorPage, Handler, plainError, reasonPhrase, Response, ServerRequest}
+import avin.net.http.{BodyWriter, ErrorPage, Handler, plainError, reasonPhrase, rendered, Response, ServerRequest}
 import avin.time.{now, parseHttpDate}
 
 // A handler serving the files under the directory `root` with every option at its default: as
@@ -233,11 +233,6 @@ private mountDepth(route: Option[string]) -> int = route match
 
 // Whether a pattern's segment is a `*name` one.
 private isRest(part: string) -> bool = part.startsWith("*") && part.byteLength > 1
-
-// `page`'s rendering of `status`, carrying that status whatever `page` answered.
-private rendered(page: ErrorPage, status: int) -> Response
-  val r = page(status)
-  Response(status, reasonPhrase(status), r.headers, r.body, r.streamed)
 
 // The status a failure to reach a file answers: `403` where it may not be read, else `404`.
 private statusOf(e: IoError) -> int = e.kind match

@@ -1,5 +1,5 @@
 package { name = "static", version = "0.0.3", description = "Static files for turbine: a handler serving the files under a directory from a wildcard route, with content types, conditional requests, byte ranges, directory indexes and refusal of every path out of the root" }
 
 dependencies {
-  turbine { git = "github.com/turbineserver/turbine", version = "0.0.7" }
+  turbine { git = "github.com/turbineserver/turbine", version = "0.0.15" }
 }

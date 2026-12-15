@@ -130,7 +130,7 @@ sameEndpoints()
       block,
       [
         "GET /health", "GET /static/*file", "GET /static/manifest.json", "GET /*page", "POST /static/upload",
-        "GET /u/:id/files/*file", "GET /v1/assets/*file"
+        "GET /v1/assets/*file", "GET /u/:id/files/*file"
       ]
     )
     assertEq(listing(compiled(builtApp(site))), block)

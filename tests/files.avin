@@ -50,9 +50,7 @@ statuses()
       check(s"$method $target", shown(files.handle(asked(method, target))), want)
   )
 
-@test(
-  "an index other than the default, none, or one missing; a missing root and a root that is a file"
-)
+@test("an index other than the default, none, or one missing; a missing root and a root that is a file")
 indexes()
   withSite(site ->
     check("no index", shown(FileServer(site, index = None).handle(asked("GET", "/"))), plain(404))
@@ -78,9 +76,7 @@ indexes()
     )
   )
 
-@test(
-  "a listing links each entry, escaped, leaves dot files out unless asked, and yields to an index"
-)
+@test("a listing links each entry, escaped, leaves dot files out unless asked, and yields to an index")
 listings()
   withSite(site ->
     val listed = FileServer(site, listing = true)
@@ -340,9 +336,11 @@ ifRange()
     ]
       check(
         s"If-Range $label",
-        shown(
-          files.handle(asked("GET", "/hello.txt", [("Range", "bytes=0-4"), ("If-Range", value)]))
-        ),
+        shown(files.handle(asked(
+          "GET",
+          "/hello.txt",
+          [("Range", "bytes=0-4"), ("If-Range", value)],
+        ))),
         want,
       )
     check(

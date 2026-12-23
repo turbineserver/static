@@ -44,9 +44,8 @@ class MimeTypes(
   // The table with files of `extension` having the type `contentType`, in place of any type it gave
   // them. An extension that is empty or holds a `.` or `/`, or a type holding a line break, traps.
   with(extension: string, contentType: string) -> MimeTypes
-    if extension.isEmpty or extension.contains(".") or extension.contains("/") then fail(
-      s"`$extension` is not a file extension"
-    )
+    if extension.isEmpty or extension.contains(".") or extension.contains("/")
+      fail(s"`$extension` is not a file extension")
     checkType(contentType)
     MimeTypes(types.updated(extension.toLower, contentType), fallback)
 
@@ -61,17 +60,17 @@ object MimeTypes
 
 // A type is a header's value, so it holds no line break.
 private checkType(contentType: string)
-  if contentType.isEmpty or contentType.indexWhere(c -> c == '\r' or c == '\n') >= 0 then fail(
-    s"`$contentType` is not a content type"
-  )
+  if contentType.isEmpty or contentType.indexWhere(c -> c == '\r' or c == '\n') >= 0
+    fail(s"`$contentType` is not a content type")
 
 // The extension of the last segment of `name`, lower-cased, where it has one.
 private extensionOf(name: string) -> Option[string]
   val file = name.slice(name.lastIndexOf("/") + 1, name.byteLength)
   val dot = file.lastIndexOf(".")
-  if dot <= 0 or dot == file.byteLength - 1 then None else Some(
-    file.slice(dot + 1, file.byteLength).toLower
-  )
+  if dot <= 0 or dot == file.byteLength - 1
+    None
+  else
+    Some(file.slice(dot + 1, file.byteLength).toLower)
 
 // The files under the directory `root`, served for `GET` and `HEAD`; any other method is answered
 // `405` with `Allow: GET, HEAD`. Where the request's route ends in a `*name` segment, the path that
@@ -112,9 +111,8 @@ class FileServer(
 ): Sendable
   if chunkBytes < 1 then fail(s"a chunk of $chunkBytes bytes: a chunk is at least one byte")
   if cacheControl is Some(c)
-    if c.indexWhere(ch -> ch == '\r' or ch == '\n') >= 0 then fail(
-      s"the Cache-Control `$c` holds a line break"
-    )
+    if c.indexWhere(ch -> ch == '\r' or ch == '\n') >= 0
+      fail(s"the Cache-Control `$c` holds a line break")
 
   // The answer to `request`.
   handle(request: ServerRequest) -> Response
@@ -156,9 +154,10 @@ class FileServer(
   // are not followed, or answered with the status its failure calls for.
   private resolved(base: string, path: string) -> Result[string, int]
     val found = fs.canonicalize(path).mapErr(statusOf)?
-    if linksOutside or found == base or found.startsWith(
-      if base.endsWith("/") then base else base + "/"
-    ) then Ok(found)
+    if (linksOutside
+        or found == base
+        or found.startsWith(if base.endsWith("/") then base else base + "/"))
+      Ok(found)
     else Err(403)
 
   // The answer to `request` for the file `file`, whose metadata is `meta`.
@@ -195,13 +194,10 @@ class FileServer(
           request,
           StatusError(416, "", headers.toVector :+ ("Content-Range", s"bytes */$size")),
         )
-    if status == 206 then headers.addOne(
-      ("Content-Range", s"bytes $start-${start + length - 1}/$size")
-    )
-    if request.method == "HEAD" then return withAll(
-      Response.stream(status, contentType, length, _ -> ()),
-      headers,
-    )
+    if status == 206
+      headers.addOne(("Content-Range", s"bytes $start-${start + length - 1}/$size"))
+    if request.method == "HEAD"
+      return withAll(Response.stream(status, contentType, length, _ -> ()), headers)
     val opened = fs.open(file) match
       Ok(f) -> f
       Err(e) -> return refused(request, statusOf(e))
@@ -222,16 +218,12 @@ class FileServer(
       Err(e) -> return refused(request, statusOf(e))
     val title = escapedHtml(request.path)
     val page = StringWriter()
-    page.write(
-      s"<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>$title</title></head>\n<body>\n"
-    )
+    page.write(s"<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>$title</title></head>\n<body>\n")
     page.write(s"<h1>$title</h1>\n<ul>\n")
     for name in names
       if name.startsWith(".") and not dotfiles then continue
       val shown = if fs.isDir(fs.join(dir, name)) then name + "/" else name
-      page.write(
-        s"<li><a href=\"${escapedHtml(Url.encode(name))}${if shown.endsWith("/") then "/" else ""}\">"
-      )
+      page.write(s"<li><a href=\"${escapedHtml(Url.encode(name))}${if shown.endsWith("/") then "/" else ""}\">")
       page.write(s"${escapedHtml(shown)}</a></li>\n")
     page.write("</ul>\n</body>\n</html>\n")
     Response.html(200, page.text)
@@ -306,10 +298,8 @@ private preconditions(request: ServerRequest, tag: string, changed: Option[long]
     Some(v) -> if tagsMatch(v, tag, false) then return Unchanged
     None ->
       if request.header("If-Modified-Since") is Some(v)
-        if (
-          changed,
-          parseHttpDate(v),
-        ) is (Some(c), Ok(d)) and c <= d.epochSeconds then return Unchanged
+        if (changed, parseHttpDate(v)) is (Some(c), Ok(d)) and c <= d.epochSeconds
+          return Unchanged
   Proceed
 
 // Whether the list of entity tags `field`, or `*`, matches `tag`: by the strong comparison, under
@@ -341,10 +331,8 @@ private rangeHolds(request: ServerRequest, tag: string, changed: Option[long]) -
 private rangeOf(field: string, size: long) -> Asked
   val eq = field.indexOf("=")
   if eq < 0 or not field.slice(0, eq).trim.equalsIgnoreCase("bytes") then return Whole
-  val specs = field.slice(
-    eq + 1,
-    field.byteLength,
-  ).split(",").map(s -> s.trim).filter(s -> not s.isEmpty)
+  val specs =
+    field.slice(eq + 1, field.byteLength).split(",").map(s -> s.trim).filter(s -> not s.isEmpty)
   if specs.length != 1 then return Whole
   val spec = specs(0)
   val dash = spec.indexOf("-")

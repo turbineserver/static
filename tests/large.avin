@@ -70,19 +70,15 @@ largeFile()
   val server = ok(http.serve("127.0.0.1", 0, table.compile().ok.get.handle))
   defer server.shutdown()
   val before = ok(process.residentBytes(process.pid()))
-  val (wholeStatus, length, right, peak) = fetched(
-    server.port(),
-    "GET /big.bin HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n",
-    0,
-  )
+  val (wholeStatus, length, right, peak) =
+    fetched(server.port(), "GET /big.bin HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n", 0)
   assertEq(
     s"$wholeStatus, ${length / long(Mib)} MiB, intact: ${right == size}",
     "HTTP/1.1 200 OK, 64 MiB, intact: true",
   )
   val growth = peak - before
-  if growth >= long(16 * Mib) then fail(
-    s"memory grew by ${growth / long(Mib)} MiB, not less than 16"
-  )
+  if growth >= long(16 * Mib)
+    fail(s"memory grew by ${growth / long(Mib)} MiB, not less than 16")
   val from = long(30 * Mib) + 7
   val (rangeStatus, rl, rr, _) = fetched(
     server.port(),

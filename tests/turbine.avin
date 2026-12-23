@@ -136,9 +136,7 @@ sameEndpoints()
     assertEq(listing(compiled(builtApp(site))), block)
   )
 
-@test(
-  "the table answers `404` outside every route, and the server `404` for what is not under its root"
-)
+@test("the table answers `404` outside every route, and the server `404` for what is not under its root")
 notFound()
   withSite(site ->
     val routes = router
@@ -193,9 +191,7 @@ covered()
     check("outside", shown(table.handle(asked("GET", "/health"))), s"200 Content-Type=$Text")
   )
 
-@test(
-  "through a server: bodies, ranges, conditional answers and refusals as a client receives them"
-)
+@test("through a server: bodies, ranges, conditional answers and refusals as a client receives them")
 throughServer()
   withSite(site ->
     val routes = router

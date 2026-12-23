@@ -7,7 +7,7 @@ from the disk so a large file never sits in memory whole; conditional requests a
 
 ```hocon
 dependencies {
-  static { git = "github.com/turbineserver/static", version = "0.0.4" }
+  static { git = "github.com/turbineserver/static", version = "0.0.5" }
 }
 ```
 

@@ -14,7 +14,7 @@ ok[T, E: Error](r: Result[T, E]) -> T = r match
 // The status of a response and the headers a file server sets, as one line.
 shown(r: Response) -> string
   val out = Buffer[string]()
-  out.addOne(r.status.toString())
+  out.addOne(r.status.toString)
   for name in [
     "Content-Type",
     "ETag",

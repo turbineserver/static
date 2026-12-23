@@ -148,7 +148,7 @@ traversal()
       ("/escape/", 403),
       ("/escape/index.html", 403),
     ]
-      check(target, files.handle(asked("GET", target)).status.toString(), want.toString())
+      check(target, files.handle(asked("GET", target)).status.toString, want.toString)
   )
 
 @test("dot files and links outside are served where allowed, and `..` is refused still")
@@ -166,8 +166,8 @@ allowedOutside()
     ]
       check(
         s"allowed $target",
-        open.handle(asked("GET", target)).status.toString(),
-        want.toString(),
+        open.handle(asked("GET", target)).status.toString,
+        want.toString,
       )
   )
 
@@ -251,7 +251,7 @@ conditions()
     )
     check(
       "index INM",
-      files.handle(asked("GET", "/", [("If-None-Match", tag)])).status.toString(),
+      files.handle(asked("GET", "/", [("If-None-Match", tag)])).status.toString,
       "200",
     )
     val other = tagOf(files, "/noext")

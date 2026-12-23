@@ -1,0 +1,75 @@
+module tests
+
+// Names beyond ASCII: a file, a directory and its index, a listing and a route prefix, asked for by
+// a raw client with the characters escaped and with their UTF-8 bytes written as they are, which the
+// server hands on escaped in the request's target.
+import avin.fs
+import avin.net.TcpStream
+import avin.net.http
+import avin.time
+import dev.turbineserver.static.{files, FileServer}
+import dev.turbineserver.turbine.{get, router}
+
+// The status line, the `Location` and the body of the answer to a `GET` of `target`, written to the
+// server byte for byte.
+rawGet(port: int, target: string) -> string
+  val c = ok(TcpStream.connect("127.0.0.1", port))
+  ok(c.setTimeout(time.seconds(60)))
+  ok(c.writeText(s"GET $target HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n"))
+  val got = Buffer[byte]()
+  while true
+    val more = ok(c.read(4096))
+    if more.length == 0 then break
+    got.addAll(more)
+  _ = c.close()
+  val lines = string.fromUtf8Lossy(got.toArray()).split("\r\n")
+  val gap = lines.indexOf("")
+  val location = lines.find(l -> l.startsWith("Location: ")).map(l -> " " + l).getOrElse("")
+  s"${lines(0)}$location [${lines.drop(gap + 1).mkString("/").replace("\n", "/")}]"
+
+// The tree of `built` with a directory and files whose names are beyond ASCII.
+accented(site: string) -> string
+  val dir = fs.join(site, "données")
+  ok(fs.createDirAll(fs.join(dir, "vide")))
+  written(fs.join(dir, "été.txt"), "summer\n")
+  written(fs.join(dir, "index.html"), "<p>data</p>\n")
+  written(fs.join([dir, "vide", "日本.txt"]), "japan\n")
+  site
+
+@test("through a server: names beyond ASCII resolve, written escaped or as their own bytes")
+namesBeyondAscii()
+  withSite(top ->
+    val site = accented(top)
+    val routes = router
+      get("/static/*file", files(FileServer(site, listing = true)))
+      get("/fichiers-é/*file", files(site))
+    val table = compiled(routes)
+    val server = ok(http.serve("127.0.0.1", 0, table.handle))
+    defer server.shutdown()
+    val moved = "HTTP/1.1 301 Moved Permanently Location:"
+    for (target, want) in [
+      ("/static/caf%C3%A9.txt", "HTTP/1.1 200 OK [é/]"),
+      ("/static/café.txt", "HTTP/1.1 200 OK [é/]"),
+      ("/static/donn%C3%A9es/%C3%A9t%C3%A9.txt", "HTTP/1.1 200 OK [summer/]"),
+      ("/static/données/été.txt", "HTTP/1.1 200 OK [summer/]"),
+      ("/static/donn%c3%a9es/", "HTTP/1.1 200 OK [<p>data</p>/]"),
+      ("/static/données/", "HTTP/1.1 200 OK [<p>data</p>/]"),
+      ("/static/données/vide/日本.txt", "HTTP/1.1 200 OK [japan/]"),
+      ("/static/donn%C3%A9es", s"$moved /static/donn%C3%A9es/ []"),
+      ("/static/données", s"$moved /static/donn%C3%A9es/ []"),
+      ("/static/données?à=é", s"$moved /static/donn%C3%A9es/?%C3%A0=%C3%A9 []"),
+      ("/fichiers-%C3%A9/café.txt", "HTTP/1.1 200 OK [é/]"),
+      ("/fichiers-é/café.txt", "HTTP/1.1 200 OK [é/]"),
+      ("/static/été.txt", "HTTP/1.1 404 Not Found [Not Found/]"),
+    ]
+      check(target, rawGet(server.port(), target), want)
+    for target in ["/static/données/vide/", "/static/donn%C3%A9es/vide/"]
+      val listed = rawGet(server.port(), target)
+      assert(listed.startsWith("HTTP/1.1 200 OK"), listed)
+      assert(
+        listed.contains("<a href=\"%E6%97%A5%E6%9C%AC.txt\">日本.txt</a>"),
+        listed,
+      )
+    val client = ok(http.get(s"http://127.0.0.1:${server.port()}/static/données/été.txt"))
+    assertEq(s"${client.status} ${client.text}", "200 summer\n")
+  )

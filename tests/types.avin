@@ -67,7 +67,7 @@ standardTypes()
     ("v.m4v", "video/mp4"),
     ("v.webm", "video/webm"),
     ("v.ogv", "video/ogg"),
-    ("v.mov", "video/quicktime")
+    ("v.mov", "video/quicktime"),
   ]
     check(name, t.typeOf(name), want)
 
@@ -82,27 +82,32 @@ fallbackTypes()
     ("dir.d/file", "application/octet-stream"),
     ("dir/a.css", "text/css; charset=utf-8"),
     ("", "application/octet-stream"),
-    ("é.html", "text/html; charset=utf-8")
+    ("é.html", "text/html; charset=utf-8"),
   ]
     check(s"`$name`", t.typeOf(name), want)
 
 @test("a table extended and given another fallback leaves the original as it was")
 extendedTypes()
   val t = MimeTypes.standard
-  val more = t.with("AVIN", "text/x-avin; charset=utf-8").with("txt", "text/x-other").withFallback("text/plain")
+  val more = t.with(
+    "AVIN", "text/x-avin; charset=utf-8"
+  ).with("txt", "text/x-other").withFallback("text/plain")
   assertEq(
     s"${more.typeOf("m.avin")} | ${more.typeOf("r.txt")} | ${more.typeOf("r.css")} | ${more.typeOf("none")}",
-    "text/x-avin; charset=utf-8 | text/x-other | text/css; charset=utf-8 | text/plain"
+    "text/x-avin; charset=utf-8 | text/x-other | text/css; charset=utf-8 | text/plain",
   )
   assertEq(
     s"${t.typeOf("m.avin")} | ${t.typeOf("r.txt")} | ${t.get("PNG")} | ${t.get("nope")}",
-    "application/octet-stream | text/plain; charset=utf-8 | Some(image/png) | None"
+    "application/octet-stream | text/plain; charset=utf-8 | Some(image/png) | None",
   )
   assertEq(s"${t.fallback} / ${more.fallback}", "application/octet-stream / text/plain")
 
 @test("a content type with a parameter and an extension of one part are taken")
 acceptedTypes()
-  assertEq(MimeTypes.standard.with("avin", "text/x-avin; charset=utf-8").typeOf("m.avin"), "text/x-avin; charset=utf-8")
+  assertEq(
+    MimeTypes.standard.with("avin", "text/x-avin; charset=utf-8").typeOf("m.avin"),
+    "text/x-avin; charset=utf-8",
+  )
   assertEq(MimeTypes.standard.with("tar", "application/x-tar").typeOf("a.tar"), "application/x-tar")
 
 @test(should_trap: "`text/x-avin\nX-Evil: 1` is not a content type")

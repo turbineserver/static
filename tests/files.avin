@@ -11,7 +11,10 @@ import avin.time.epochSeconds
 import dev.turbineserver.static.FileServer
 
 // The entity tag `files` gives the file at `target`.
-tagOf(files: FileServer, target: string) -> string = files.handle(asked("GET", target)).header("ETag").getOrElse("none")
+tagOf(
+    files: FileServer,
+    target: string,
+) -> string = files.handle(asked("GET", target)).header("ETag").getOrElse("none")
 
 @test("files and directories answer with their statuses and headers, and other methods `405`")
 statuses()
@@ -42,22 +45,42 @@ statuses()
       ("GET", "http://h/sub?q", "301 Location=http://h/sub/?q"),
       ("POST", "/hello.txt", s"${plain(405)} Allow=GET, HEAD"),
       ("PUT", "/missing", s"${plain(405)} Allow=GET, HEAD"),
-      ("DELETE", "/", s"${plain(405)} Allow=GET, HEAD")
+      ("DELETE", "/", s"${plain(405)} Allow=GET, HEAD"),
     ]
       check(s"$method $target", shown(files.handle(asked(method, target))), want)
   )
 
-@test("an index other than the default, none, or one missing; a missing root and a root that is a file")
+@test(
+  "an index other than the default, none, or one missing; a missing root and a root that is a file"
+)
 indexes()
   withSite(site ->
     check("no index", shown(FileServer(site, index = None).handle(asked("GET", "/"))), plain(404))
-    check("other index", shown(FileServer(site, index = Some("hello.txt")).handle(asked("GET", "/"))), Hello)
-    check("index missing", shown(FileServer(site, index = Some("none.html")).handle(asked("GET", "/sub/"))), plain(404))
-    check("no root", shown(FileServer(fs.join(site, "nowhere")).handle(asked("GET", "/hello.txt"))), plain(404))
-    check("root a file", shown(FileServer(fs.join(site, "hello.txt")).handle(asked("GET", "/"))), plain(404))
+    check(
+      "other index",
+      shown(FileServer(site, index = Some("hello.txt")).handle(asked("GET", "/"))),
+      Hello,
+    )
+    check(
+      "index missing",
+      shown(FileServer(site, index = Some("none.html")).handle(asked("GET", "/sub/"))),
+      plain(404),
+    )
+    check(
+      "no root",
+      shown(FileServer(fs.join(site, "nowhere")).handle(asked("GET", "/hello.txt"))),
+      plain(404),
+    )
+    check(
+      "root a file",
+      shown(FileServer(fs.join(site, "hello.txt")).handle(asked("GET", "/"))),
+      plain(404),
+    )
   )
 
-@test("a listing links each entry, escaped, leaves dot files out unless asked, and yields to an index")
+@test(
+  "a listing links each entry, escaped, leaves dot files out unless asked, and yields to an index"
+)
 listings()
   withSite(site ->
     val listed = FileServer(site, listing = true)
@@ -65,7 +88,7 @@ listings()
     check("listing", shown(page), s"200 Content-Type=$Page")
     assertEq(
       page.text,
-      "<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>/bare/</title></head>\n<body>\n<h1>/bare/</h1>\n<ul>\n<li><a href=\"a%26b%20%3Cc%3E.txt\">a&amp;b &lt;c&gt;.txt</a></li>\n<li><a href=\"inner/\">inner/</a></li>\n</ul>\n</body>\n</html>\n"
+      "<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>/bare/</title></head>\n<body>\n<h1>/bare/</h1>\n<ul>\n<li><a href=\"a%26b%20%3Cc%3E.txt\">a&amp;b &lt;c&gt;.txt</a></li>\n<li><a href=\"inner/\">inner/</a></li>\n</ul>\n</body>\n</html>\n",
     )
     check("listing with an index", shown(listed.handle(asked("GET", "/sub/"))), SubHome)
     val all = FileServer(site, listing = true, dotfiles = true).handle(asked("GET", "/bare/"))
@@ -80,12 +103,12 @@ cacheAndErrors()
     check(
       "cache 200",
       shown(cached.handle(asked("GET", "/hello.txt"))),
-      s"200 Content-Type=$Text ETag=W/\"d-60a24181e4000\" $Dated Accept-Ranges=bytes Cache-Control=public, max-age=60 length=13"
+      s"200 Content-Type=$Text ETag=W/\"d-60a24181e4000\" $Dated Accept-Ranges=bytes Cache-Control=public, max-age=60 length=13",
     )
     check(
       "cache 304",
       shown(cached.handle(asked("GET", "/hello.txt", [("If-None-Match", tag)]))),
-      s"$HelloUnchanged Cache-Control=public, max-age=60"
+      s"$HelloUnchanged Cache-Control=public, max-age=60",
     )
     check("cache 404", shown(cached.handle(asked("GET", "/missing"))), plain(404))
   )
@@ -123,7 +146,7 @@ traversal()
       ("/outside-dir/private.txt", 403),
       ("/outside-dir/", 403),
       ("/escape/", 403),
-      ("/escape/index.html", 403)
+      ("/escape/index.html", 403),
     ]
       check(target, files.handle(asked("GET", target)).status.toString(), want.toString())
   )
@@ -139,9 +162,13 @@ allowedOutside()
       ("/outside-link", 200),
       ("/outside-dir/private.txt", 200),
       ("/escape/", 200),
-      ("/%2e%2e/x", 400)
+      ("/%2e%2e/x", 400),
     ]
-      check(s"allowed $target", open.handle(asked("GET", target)).status.toString(), want.toString())
+      check(
+        s"allowed $target",
+        open.handle(asked("GET", target)).status.toString(),
+        want.toString(),
+      )
   )
 
 @test("a file and a directory that may not be read are refused `403`")
@@ -157,7 +184,11 @@ permissions()
     defer ok(fs.setPermissions(closed, 0o700))
     val files = FileServer(site, listing = true)
     check("unreadable file", shown(files.handle(asked("GET", "/locked.txt"))), plain(403))
-    check("file in an unreadable directory", shown(files.handle(asked("GET", "/closed/inner.txt"))), plain(403))
+    check(
+      "file in an unreadable directory",
+      shown(files.handle(asked("GET", "/closed/inner.txt"))),
+      plain(403),
+    )
     check("unreadable directory listed", shown(files.handle(asked("GET", "/closed/"))), plain(403))
   )
 
@@ -184,8 +215,16 @@ conditions()
       ("IMS rfc850", [("If-Modified-Since", "Tuesday, 14-Nov-23 22:13:20 GMT")], HelloUnchanged),
       ("IMS asctime", [("If-Modified-Since", "Tue Nov 14 22:13:20 2023")], HelloUnchanged),
       ("IMS invalid", [("If-Modified-Since", "yesterday")], Hello),
-      ("INM other beats IMS after", [("If-None-Match", "\"other\""), ("If-Modified-Since", after)], Hello),
-      ("INM tag beats IMS before", [("If-None-Match", tag), ("If-Modified-Since", before)], HelloUnchanged),
+      (
+        "INM other beats IMS after",
+        [("If-None-Match", "\"other\""), ("If-Modified-Since", after)],
+        Hello,
+      ),
+      (
+        "INM tag beats IMS before",
+        [("If-None-Match", tag), ("If-Modified-Since", before)],
+        HelloUnchanged,
+      ),
       ("IM *", [("If-Match", "*")], Hello),
       ("IM weak tag", [("If-Match", tag)], plain(412)),
       ("IM strong form", [("If-Match", strong)], plain(412)),
@@ -196,13 +235,25 @@ conditions()
       ("IUS invalid", [("If-Unmodified-Since", "never")], Hello),
       ("IM * skips IUS before", [("If-Match", "*"), ("If-Unmodified-Since", before)], Hello),
       ("IM other beats INM tag", [("If-Match", "\"other\""), ("If-None-Match", tag)], plain(412)),
-      ("IUS before beats IMS after", [("If-Unmodified-Since", before), ("If-Modified-Since", after)], plain(412)),
+      (
+        "IUS before beats IMS after",
+        [("If-Unmodified-Since", before), ("If-Modified-Since", after)],
+        plain(412),
+      ),
       ("INM tag beats Range", [("If-None-Match", tag), ("Range", "bytes=0-0")], HelloUnchanged),
-      ("IM other beats Range", [("If-Match", "\"other\""), ("Range", "bytes=0-0")], plain(412))
+      ("IM other beats Range", [("If-Match", "\"other\""), ("Range", "bytes=0-0")], plain(412)),
     ]
       check(label, shown(files.handle(asked("GET", "/hello.txt", headers))), want)
-    check("HEAD INM tag", shown(files.handle(asked("HEAD", "/hello.txt", [("If-None-Match", tag)]))), HelloUnchanged)
-    check("index INM", files.handle(asked("GET", "/", [("If-None-Match", tag)])).status.toString(), "200")
+    check(
+      "HEAD INM tag",
+      shown(files.handle(asked("HEAD", "/hello.txt", [("If-None-Match", tag)]))),
+      HelloUnchanged,
+    )
+    check(
+      "index INM",
+      files.handle(asked("GET", "/", [("If-None-Match", tag)])).status.toString(),
+      "200",
+    )
     val other = tagOf(files, "/noext")
     assertEq(other != tag, true)
     ok(fs.setModified(fs.join(site, "noext"), epochSeconds(1700000001)))
@@ -251,17 +302,25 @@ ranges()
       ("BYTES=0-1", part(0, 1)),
       (" bytes = 0-1 ", part(0, 1)),
       ("bytes=0-1,", part(0, 1)),
-      ("bytes=, 2-3", part(2, 3))
+      ("bytes=, 2-3", part(2, 3)),
     ]
       check(s"`$spec`", shown(files.handle(asked("GET", "/hello.txt", [("Range", spec)]))), want)
     for (spec, want) in [
       ("bytes=0-", unsatisfiable("0", 0)),
       ("bytes=0-0", unsatisfiable("0", 0)),
       ("bytes=-5", whole(Text, "0", 0)),
-      ("bytes=-0", unsatisfiable("0", 0))
+      ("bytes=-0", unsatisfiable("0", 0)),
     ]
-      check(s"empty `$spec`", shown(files.handle(asked("GET", "/empty.txt", [("Range", spec)]))), want)
-    check("HEAD ignores Range", shown(files.handle(asked("HEAD", "/hello.txt", [("Range", "bytes=0-0")]))), Hello)
+      check(
+        s"empty `$spec`",
+        shown(files.handle(asked("GET", "/empty.txt", [("Range", spec)]))),
+        want,
+      )
+    check(
+      "HEAD ignores Range",
+      shown(files.handle(asked("HEAD", "/hello.txt", [("Range", "bytes=0-0")]))),
+      Hello,
+    )
   )
 
 @test("`If-Range` honours a range only for a strong tag that matches or the file's exact date")
@@ -277,12 +336,18 @@ ifRange()
       ("the date", date, part(0, 4)),
       ("an earlier date", epochSeconds(1600000000).toHttpDate(), Hello),
       ("a later date", epochSeconds(1800000000).toHttpDate(), Hello),
-      ("not a date", "soon", Hello)
+      ("not a date", "soon", Hello),
     ]
       check(
         s"If-Range $label",
-        shown(files.handle(asked("GET", "/hello.txt", [("Range", "bytes=0-4"), ("If-Range", value)]))),
-        want
+        shown(
+          files.handle(asked("GET", "/hello.txt", [("Range", "bytes=0-4"), ("If-Range", value)]))
+        ),
+        want,
       )
-    check("If-Range without Range", shown(files.handle(asked("GET", "/hello.txt", [("If-Range", date)]))), Hello)
+    check(
+      "If-Range without Range",
+      shown(files.handle(asked("GET", "/hello.txt", [("If-Range", date)]))),
+      Hello,
+    )
   )

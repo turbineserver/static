@@ -44,20 +44,24 @@ readmeAnswers(table: RouteTable)
   check(
     "css",
     s"${shown(css)} ${css.streamed.isDefined}",
-    s"200 Content-Type=text/css; charset=utf-8 ETag=W/\"5-60a24181e4000\" $Dated Accept-Ranges=bytes Cache-Control=public, max-age=3600 length=5 true"
+    s"200 Content-Type=text/css; charset=utf-8 ETag=W/\"5-60a24181e4000\" $Dated Accept-Ranges=bytes Cache-Control=public, max-age=3600 length=5 true",
   )
   check("assets", shown(table.handle(asked("GET", "/assets"))), "301 Location=/assets/")
   check(
     "assets index",
     shown(table.handle(asked("GET", "/assets/"))),
-    s"200 Content-Type=$Page ETag=W/\"e-60a24181e4000\" $Dated Accept-Ranges=bytes Cache-Control=public, max-age=3600 length=14"
+    s"200 Content-Type=$Page ETag=W/\"e-60a24181e4000\" $Dated Accept-Ranges=bytes Cache-Control=public, max-age=3600 length=14",
   )
   check("home", shown(table.handle(asked("GET", "/"))), whole(Page, "c", 12))
   check("about", shown(table.handle(asked("GET", "/about/"))), whole(Page, "d", 13))
   val health = table.handle(asked("GET", "/health"))
   check("health", s"${health.status} ${health.text}", "200 ok")
   check("head", shown(table.handle(asked("HEAD", "/assets/app.css"))), shown(css))
-  check("posted", shown(table.handle(asked("POST", "/assets/app.css"))), s"${plain(405)} Allow=GET, HEAD")
+  check(
+    "posted",
+    shown(table.handle(asked("POST", "/assets/app.css"))),
+    s"${plain(405)} Allow=GET, HEAD",
+  )
 
 @test("the README's router serves the assets and the site, and `/health` by its own route")
 readmeRouter()
@@ -79,7 +83,10 @@ readmeServed()
     defer server.shutdown()
     val base = s"http://127.0.0.1:${server.port()}"
     val css = ok(http.get(base + "/assets/app.css"))
-    assertEq(s"${css.status} ${css.header("Cache-Control")} ${css.text}", "200 Some(public, max-age=3600) p {}\n")
+    assertEq(
+      s"${css.status} ${css.header("Cache-Control")} ${css.text}",
+      "200 Some(public, max-age=3600) p {}\n",
+    )
     assertEq(ok(http.get(base + "/about/")).text, "<p>about</p>\n")
   )
 
@@ -92,7 +99,11 @@ readmeOtherRoutes()
       get("/favicon.ico", files(public))
     val table = compiled(routes)
     assertEq(table.handle(asked("GET", "/assets/manifest.json")).text, "the manifest")
-    check("favicon", shown(table.handle(asked("GET", "/favicon.ico"))), whole("image/x-icon", "4", 4))
+    check(
+      "favicon",
+      shown(table.handle(asked("GET", "/favicon.ico"))),
+      whole("image/x-icon", "4", 4),
+    )
   )
 
 @test("the README's table of types extended")

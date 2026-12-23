@@ -23,7 +23,7 @@ shown(r: Response) -> string
     "Content-Range",
     "Cache-Control",
     "Location",
-    "Allow"
+    "Allow",
   ]
     if r.header(name) is Some(v) then out.addOne(s"$name=$v")
   if r.streamed is Some(s) then out.addOne(s"length=${s.length.getOrElse(-1)}")
@@ -33,7 +33,7 @@ shown(r: Response) -> string
 asked(
     method: string,
     target: string,
-    headers: Vector[(string, string)] = Vector.empty[(string, string)]()
+    headers: Vector[(string, string)] = Vector.empty[(string, string)](),
 ) -> ServerRequest =
   ServerRequest(method, target, headers)
 

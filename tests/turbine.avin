@@ -47,7 +47,7 @@ restPatterns()
     ("/other/x", "all [other/x]"),
     ("/*", "all [*]"),
     ("/g/x/y", "<x/y>"),
-    ("/g", "<>")
+    ("/g", "<>"),
   ]
     check(target, echo.handle(asked("GET", target)).text, want)
 
@@ -107,7 +107,7 @@ appAnswers(app: (string) -> Router)
       ("GET", "/v1/assets/", Home),
       ("GET", "/u/7/files/hello.txt", Hello),
       ("GET", "/u/7/files/sub", "301 Location=/u/7/files/sub/"),
-      ("GET", "/u/7/files/%2e%2e/hello.txt", plain(400))
+      ("GET", "/u/7/files/%2e%2e/hello.txt", plain(400)),
     ]
       check(s"$method $target", shown(table.handle(asked(method, target))), want)
     assertEq(table.handle(asked("GET", "/static/manifest.json")).text, "the manifest")
@@ -129,14 +129,16 @@ sameEndpoints()
     assertEq(
       block,
       [
-        "GET /health", "GET /static/*file", "GET /static/manifest.json", "GET /*page", "POST /static/upload",
-        "GET /v1/assets/*file", "GET /u/:id/files/*file"
-      ]
+        "GET /health", "GET /static/*file", "GET /static/manifest.json", "GET /*page",
+        "POST /static/upload", "GET /v1/assets/*file", "GET /u/:id/files/*file"
+      ],
     )
     assertEq(listing(compiled(builtApp(site))), block)
   )
 
-@test("the table answers `404` outside every route, and the server `404` for what is not under its root")
+@test(
+  "the table answers `404` outside every route, and the server `404` for what is not under its root"
+)
 notFound()
   withSite(site ->
     val routes = router
@@ -145,7 +147,11 @@ notFound()
     check("outside", shown(table.handle(asked("GET", "/nothing"))), plain(404))
     check("outside, posted", shown(table.handle(asked("POST", "/nothing"))), plain(404))
     check("missing file", shown(table.handle(asked("GET", "/assets/nothing"))), plain(404))
-    check("posted file", shown(table.handle(asked("POST", "/assets/hello.txt"))), s"${plain(405)} Allow=GET, HEAD")
+    check(
+      "posted file",
+      shown(table.handle(asked("POST", "/assets/hello.txt"))),
+      s"${plain(405)} Allow=GET, HEAD",
+    )
   )
 
 @test("a route of no wildcard names its file by the whole path")
@@ -172,18 +178,24 @@ covered()
     check(
       "file",
       shown(table.handle(asked("GET", "/assets/hello.txt"))),
-      s"200 Content-Type=$Text ETag=W/\"d-60a24181e4000\" $Dated Accept-Ranges=bytes Cache-Control=max-age=60 length=13"
+      s"200 Content-Type=$Text ETag=W/\"d-60a24181e4000\" $Dated Accept-Ranges=bytes Cache-Control=max-age=60 length=13",
     )
-    check("missing", shown(table.handle(asked("GET", "/assets/missing"))), s"${plain(404)} Cache-Control=max-age=60")
+    check(
+      "missing",
+      shown(table.handle(asked("GET", "/assets/missing"))),
+      s"${plain(404)} Cache-Control=max-age=60",
+    )
     check(
       "posted",
       shown(table.handle(asked("POST", "/assets/hello.txt"))),
-      s"${plain(405)} Cache-Control=max-age=60 Allow=GET, HEAD"
+      s"${plain(405)} Cache-Control=max-age=60 Allow=GET, HEAD",
     )
     check("outside", shown(table.handle(asked("GET", "/health"))), s"200 Content-Type=$Text")
   )
 
-@test("through a server: bodies, ranges, conditional answers and refusals as a client receives them")
+@test(
+  "through a server: bodies, ranges, conditional answers and refusals as a client receives them"
+)
 throughServer()
   withSite(site ->
     val routes = router
@@ -199,29 +211,39 @@ throughServer()
       ("first byte", "/hello.txt", [("Range", "bytes=0-0")], "206 length=1 [h]"),
       ("suffix", "/hello.txt", [("Range", "bytes=-6")], "206 length=6 [world/]"),
       ("open", "/hello.txt", [("Range", "bytes=12-")], "206 length=1 [/]"),
-      ("unsatisfiable", "/hello.txt", [("Range", "bytes=50-")], "416 length=22 [Range Not Satisfiable/]"),
+      (
+        "unsatisfiable",
+        "/hello.txt",
+        [("Range", "bytes=50-")],
+        "416 length=22 [Range Not Satisfiable/]",
+      ),
       ("multiple", "/hello.txt", [("Range", "bytes=0-1,3-4")], "200 length=13 [hello, world/]"),
       ("empty", "/empty.txt", Vector.empty[(string, string)](), "200 length=0 []"),
       ("not modified", "/hello.txt", [("If-Modified-Since", When.toHttpDate())], "304 length=- []"),
-      ("traversal", "/%2e%2e/outside/private.txt", Vector.empty[(string, string)](), "400 length=12 [Bad Request/]"),
+      (
+        "traversal",
+        "/%2e%2e/outside/private.txt",
+        Vector.empty[(string, string)](),
+        "400 length=12 [Bad Request/]",
+      ),
       ("link out", "/outside-link", Vector.empty[(string, string)](), "403 length=10 [Forbidden/]"),
-      ("dotfile", "/.secret", Vector.empty[(string, string)](), "404 length=10 [Not Found/]")
+      ("dotfile", "/.secret", Vector.empty[(string, string)](), "404 length=10 [Not Found/]"),
     ]
       val r = ok(http.get(base + target, headers))
       check(
         label,
         s"${r.status} length=${r.header("Content-Length").getOrElse("-")} [${r.text.replace("\n", "/")}]",
-        want
+        want,
       )
     val h = ok(http.head(base + "/hello.txt"))
     assertEq(
       s"${h.status} length=${h.header("Content-Length").getOrElse("-")} body=${h.body.length} type=${h.header("Content-Type").getOrElse("-")}",
-      s"200 length=13 body=0 type=$Text"
+      s"200 length=13 body=0 type=$Text",
     )
     val hr = ok(http.head(base + "/hello.txt", [("Range", "bytes=0-0")]))
     assertEq(
       s"${hr.status} length=${hr.header("Content-Length").getOrElse("-")} body=${hr.body.length}",
-      "200 length=13 body=0"
+      "200 length=13 body=0",
     )
   )
 
@@ -241,7 +263,10 @@ smallChunks()
 // An error format rendering `E` and the status, and giving the `Allow` and `Content-Range` headers a
 // value of its own, to see which the error's headers replace.
 val Shaped: ErrorFormat = (e, _) ->
-  Response.text(e.status, s"E${e.status}").withHeader("Allow", "format").withHeader("Content-Range", "format")
+  Response.text(
+    e.status,
+    s"E${e.status}",
+  ).withHeader("Allow", "format").withHeader("Content-Range", "format")
 
 // A response as its status, body and the two headers `Shaped` sets.
 framed(r: Response) -> string =
@@ -263,7 +288,12 @@ errorFormats()
       ("GET", "/assets/hello.txt/", [], s"404 E404 $formatted"),
       ("POST", "/assets/hello.txt", [], "405 E405 Allow=GET, HEAD Content-Range=format"),
       ("GET", "/assets/hello.txt", [("If-Match", "\"other\"")], s"412 E412 $formatted"),
-      ("GET", "/assets/hello.txt", [("Range", "bytes=13-")], "416 E416 Allow=format Content-Range=bytes */13")
+      (
+        "GET",
+        "/assets/hello.txt",
+        [("Range", "bytes=13-")],
+        "416 E416 Allow=format Content-Range=bytes */13",
+      ),
     ]
       check(s"$method $target", framed(table.handle(asked(method, target, headers))), want)
     val unsatisfied = table.handle(asked("GET", "/assets/hello.txt", [("Range", "bytes=13-")]))
@@ -302,7 +332,7 @@ mountedFormats()
       ("POST", "/api/files/hello.txt", "405 mounted 405"),
       ("GET", "/api/more/files/missing", "404 mounted 404"),
       ("GET", "/plain/files/missing", "404 E404"),
-      ("GET", "/api/files/hello.txt", "200 ")
+      ("GET", "/api/files/hello.txt", "200 "),
     ]
       val r = table.handle(asked(method, target))
       check(s"$method $target", s"${r.status} ${r.text}", want)

@@ -89,9 +89,10 @@ fallbackTypes()
 @test("a table extended and given another fallback leaves the original as it was")
 extendedTypes()
   val t = MimeTypes.standard
-  val more = t.with(
-    "AVIN", "text/x-avin; charset=utf-8"
-  ).with("txt", "text/x-other").withFallback("text/plain")
+  val more = t
+    .with("AVIN", "text/x-avin; charset=utf-8")
+    .with("txt", "text/x-other")
+    .withFallback("text/plain")
   assertEq(
     s"${more.typeOf("m.avin")} | ${more.typeOf("r.txt")} | ${more.typeOf("r.css")} | ${more.typeOf("none")}",
     "text/x-avin; charset=utf-8 | text/x-other | text/css; charset=utf-8 | text/plain",

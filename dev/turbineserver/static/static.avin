@@ -381,6 +381,9 @@ private copied(file: File, w: BodyWriter, length: long, chunk: int)
 
 // `text` with `&`, `<`, `>`, `"` and `'` written as HTML's character references.
 private escapedHtml(text: string) -> string =
-  text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace(
-    "\"", "&quot;"
-  ).replace("'", "&#39;")
+  text
+    .replace("&", "&amp;")
+    .replace("<", "&lt;")
+    .replace(">", "&gt;")
+    .replace("\"", "&quot;")
+    .replace("'", "&#39;")

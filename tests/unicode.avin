@@ -36,6 +36,21 @@ accented(site: string) -> string
   written(fs.join([dir, "vide", "日本.txt"]), "japan\n")
   site
 
+@test("through a server: a redirect of an absolute target answers its text, a password not masked")
+absoluteTargetRedirect()
+  withSite(top ->
+    val table = compiled(router
+      get("/static/*file", files(accented(top))))
+    val server = ok(http.serve("127.0.0.1", 0, table.handle))
+    defer server.shutdown()
+    val target = "http://ann:secret@h/static/donn%C3%A9es"
+    check(
+      target,
+      rawGet(server.port(), target),
+      s"HTTP/1.1 301 Moved Permanently Location: $target/ []",
+    )
+  )
+
 @test("through a server: names beyond ASCII resolve, written escaped or as their own bytes")
 namesBeyondAscii()
   withSite(top ->
